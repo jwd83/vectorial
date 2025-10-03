@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vectorial - Playable Prototype</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background: #000814;
+            color: #ffffff;
+            font-family: 'Courier New', monospace;
+            overflow: hidden;
+            user-select: none;
+        }
+        
+        #gameCanvas {
+            background: linear-gradient(180deg, #001122 0%, #000814 100%);
+            border: 2px solid #00ffff;
+            display: block;
+            margin: 10px auto;
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.3);
+        }
+        
+        #ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            z-index: 100;
+        }
+        
+        #score, #powerUps, #instructions {
+            color: #00ffff;
+            margin: 5px 0;
+            font-size: 14px;
+            text-shadow: 0 0 5px #00ffff;
+        }
+        
+        #instructions {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            text-align: right;
+            font-size: 12px;
+            opacity: 0.7;
+        }
+        
+        .power-up-icon {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            margin-right: 5px;
+            vertical-align: middle;
+        }
+        
+        .game-title {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 48px;
+            color: #00ffff;
+            text-shadow: 0 0 20px #00ffff;
+            z-index: 1000;
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+        
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <div id="score">SCORE: <span id="scoreValue">0</span></div>
+        <div id="powerUps">POWER-UPS: <span id="powerUpList"></span></div>
+    </div>
+    
+    <div id="instructions">
+        WASD / Arrow Keys: Move<br>
+        SPACE: Shoot<br>
+        ESC: Pause
+    </div>
+    
+    <div id="gameTitle" class="game-title">VECTORIAL</div>
+    
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    
+    <script>
+        // Game Engine Core
+        class Game {
+            constructor() {
+                this.canvas = document.getElementById('gameCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.width = 800;
+                this.height = 600;
+                this.running = false;
+                this.paused = false;
+                
+                this.player = new Ship(400, 500, 'triangle');
+                this.enemies = [];
+                this.shots = [];
+                this.powerUps = [];
+                this.particles = [];
+                
+                this.score = 0;
+                this.keys = {};
+                this.lastShot = 0;
+                this.enemySpawnTimer = 0;
+                this.powerUpSpawnTimer = 0;
+                
+                this.bindEvents();
+                this.showStartScreen();
+            }
+            
+            bindEvents() {
+                document.addEventListener('keydown', (e) => {
+                    this.keys[e.code] = true;
+                    
+                    if (e.code === 'Space' && !this.running) {
+                        this.startGame();
+                        e.preventDefault();
+                    }
+                    
+                    if (e.code === 'Escape') {
+                        this.paused = !this.paused;
+                    }
+                    
+                    e.preventDefault();
+                });
+                
+                document.addEventListener('keyup', (e) => {
+                    this.keys[e.code] = false;
+                });
+            }
+            
+            showStartScreen() {
+                const title = document.getElementById('gameTitle');
+                title.classList.remove('hidden');
+                title.innerHTML = 'VECTORIAL<br><small style="font-size: 16px;">Press SPACE to Start</small>';
+            }
+            
+            startGame() {
+                this.running = true;
+                document.getElementById('gameTitle').classList.add('hidden');
+                this.gameLoop();
+            }
+            
+            gameLoop() {
+                if (!this.running || this.paused) {
+                    if (this.running) requestAnimationFrame(() => this.gameLoop());
+                    return;
+                }
+                
+                this.update();
+                this.render();
+                requestAnimationFrame(() => this.gameLoop());
+            }
+            
+            update() {
+                // Player movement
+                const speed = 5;
+                if (this.keys['KeyW'] || this.keys['ArrowUp']) {
+                    this.player.y = Math.max(0, this.player.y - speed);
+                }
+                if (this.keys['KeyS'] || this.keys['ArrowDown']) {
+                    this.player.y = Math.min(this.height - 30, this.player.y + speed);
+                }
+                if (this.keys['KeyA'] || this.keys['ArrowLeft']) {
+                    this.player.x = Math.max(0, this.player.x - speed);
+                }
+                if (this.keys['KeyD'] || this.keys['ArrowRight']) {
+                    this.player.x = Math.min(this.width - 30, this.player.x + speed);
+                }
+                
+                // Player shooting
+                if (this.keys['Space'] && Date.now() - this.lastShot > 200) {
+                    this.shots.push(...this.player.shoot());
+                    this.lastShot = Date.now();
+                }
+                
+                // Spawn enemies
+                this.enemySpawnTimer++;
+                if (this.enemySpawnTimer > 120) { // Every 2 seconds at 60fps
+                    this.spawnEnemy();
+                    this.enemySpawnTimer = 0;
+                }
+                
+                // Spawn power-ups
+                this.powerUpSpawnTimer++;
+                if (this.powerUpSpawnTimer > 900 && Math.random() < 0.3) { // Every 15 seconds, 30% chance
+                    this.spawnPowerUp();
+                    this.powerUpSpawnTimer = 0;
+                }
+                
+                // Update game objects
+                this.updateShots();
+                this.updateEnemies();
+                this.updatePowerUps();
+                this.updateParticles();
+                this.checkCollisions();
+                
+                this.updateUI();
+            }
+            
+            spawnEnemy() {
+                const x = Math.random() * (this.width - 40);
+                const types = ['triangle', 'square', 'circle'];
+                const type = types[Math.floor(Math.random() * types.length)];
+                this.enemies.push(new Enemy(x, -40, type));
+            }
+            
+            spawnPowerUp() {
+                const x = Math.random() * (this.width - 30);
+                const powerUpTypes = ['beam-splitter', 'orbital-cannons', 'vector-dash'];
+                const type = powerUpTypes[Math.floor(Math.random() * powerUpTypes.length)];
+                this.powerUps.push(new PowerUp(x, -30, type));
+            }
+            
+            updateShots() {
+                this.shots = this.shots.filter(shot => {
+                    shot.update();
+                    return shot.y > -10 && shot.y < this.height + 10;
+                });
+            }
+            
+            updateEnemies() {
+                this.enemies = this.enemies.filter(enemy => {
+                    enemy.update();
+                    return enemy.y < this.height + 50;
+                });
+            }
+            
+            updatePowerUps() {
+                this.powerUps = this.powerUps.filter(powerUp => {
+                    powerUp.update();
+                    return powerUp.y < this.height + 50;
+                });
+            }
+            
+            updateParticles() {
+                this.particles = this.particles.filter(particle => {
+                    particle.update();
+                    return particle.life > 0;
+                });
+            }
+            
+            checkCollisions() {
+                // Shots vs Enemies
+                this.shots.forEach((shot, shotIndex) => {
+                    this.enemies.forEach((enemy, enemyIndex) => {
+                        if (this.checkCollision(shot, enemy)) {
+                            // Create explosion particles
+                            this.createExplosion(enemy.x, enemy.y, enemy.color);
+                            
+                            this.shots.splice(shotIndex, 1);
+                            this.enemies.splice(enemyIndex, 1);
+                            this.score += 100;
+                        }
+                    });
+                });
+                
+                // Player vs PowerUps
+                this.powerUps.forEach((powerUp, index) => {
+                    if (this.checkCollision(this.player, powerUp)) {
+                        this.player.addPowerUp(powerUp.type);
+                        this.powerUps.splice(index, 1);
+                    }
+                });
+            }
+            
+            checkCollision(obj1, obj2) {
+                const dx = obj1.x - obj2.x;
+                const dy = obj1.y - obj2.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                return distance < 25;
+            }
+            
+            createExplosion(x, y, color) {
+                for (let i = 0; i < 8; i++) {
+                    this.particles.push(new Particle(x, y, color));
+                }
+            }
+            
+            updateUI() {
+                document.getElementById('scoreValue').textContent = this.score;
+                const powerUpList = document.getElementById('powerUpList');
+                powerUpList.innerHTML = this.player.powerUpNames.map(name => 
+                    `<span class="power-up-icon" style="color: #ffff00;">●</span>${name}`
+                ).join(' ');
+            }
+            
+            render() {
+                // Clear canvas
+                this.ctx.fillStyle = 'rgba(0, 8, 20, 0.1)';
+                this.ctx.fillRect(0, 0, this.width, this.height);
+                
+                // Render game objects
+                this.renderPlayer();
+                this.renderShots();
+                this.renderEnemies();
+                this.renderPowerUps();
+                this.renderParticles();
+            }
+            
+            renderPlayer() {
+                this.drawTriangleShip(this.player.x, this.player.y, '#00ffff');
+                
+                // Render orbital cannons if player has them
+                if (this.player.hasOrbitalCannons) {
+                    this.player.orbitalCannons.cannons.forEach(cannon => {
+                        this.drawCircle(cannon.x, cannon.y, 4, '#ff00ff');
+                    });
+                }
+            }
+            
+            renderShots() {
+                this.shots.forEach(shot => {
+                    this.ctx.strokeStyle = shot.color || '#ffff00';
+                    this.ctx.lineWidth = 3;
+                    this.ctx.beginPath();
+                    this.ctx.moveTo(shot.x, shot.y);
+                    this.ctx.lineTo(shot.x, shot.y - 10);
+                    this.ctx.stroke();
+                });
+            }
+            
+            renderEnemies() {
+                this.enemies.forEach(enemy => {
+                    switch(enemy.type) {
+                        case 'triangle':
+                            this.drawTriangleEnemy(enemy.x, enemy.y, '#ff4444');
+                            break;
+                        case 'square':
+                            this.drawSquareEnemy(enemy.x, enemy.y, '#4444ff');
+                            break;
+                        case 'circle':
+                            this.drawCircleEnemy(enemy.x, enemy.y, '#44ff44');
+                            break;
+                    }
+                });
+            }
+            
+            renderPowerUps() {
+                this.powerUps.forEach(powerUp => {
+                    this.drawPowerUp(powerUp.x, powerUp.y, powerUp.type);
+                });
+            }
+            
+            renderParticles() {
+                this.particles.forEach(particle => {
+                    this.ctx.fillStyle = particle.color;
+                    this.ctx.globalAlpha = particle.life / particle.maxLife;
+                    this.ctx.fillRect(particle.x - 2, particle.y - 2, 4, 4);
+                    this.ctx.globalAlpha = 1;
+                });
+            }
+            
+            // Drawing methods
+            drawTriangleShip(x, y, color) {
+                this.ctx.strokeStyle = color;
+                this.ctx.fillStyle = color + '40';
+                this.ctx.lineWidth = 2;
+                this.ctx.beginPath();
+                this.ctx.moveTo(x, y - 15);
+                this.ctx.lineTo(x - 12, y + 10);
+                this.ctx.lineTo(x + 12, y + 10);
+                this.ctx.closePath();
+                this.ctx.fill();
+                this.ctx.stroke();
+                
+                // Engine glow
+                this.ctx.fillStyle = '#ff6600';
+                this.ctx.fillRect(x - 4, y + 8, 2, 8);
+                this.ctx.fillRect(x + 2, y + 8, 2, 8);
+            }
+            
+            drawTriangleEnemy(x, y, color) {
+                this.ctx.strokeStyle = color;
+                this.ctx.fillStyle = color + '60';
+                this.ctx.lineWidth = 1;
+                this.ctx.beginPath();
+                this.ctx.moveTo(x, y - 10);
+                this.ctx.lineTo(x - 10, y + 10);
+                this.ctx.lineTo(x + 10, y + 10);
+                this.ctx.closePath();
+                this.ctx.fill();
+                this.ctx.stroke();
+            }
+            
+            drawSquareEnemy(x, y, color) {
+                this.ctx.strokeStyle = color;
+                this.ctx.fillStyle = color + '60';
+                this.ctx.lineWidth = 1;
+                this.ctx.fillRect(x - 10, y - 10, 20, 20);
+                this.ctx.strokeRect(x - 10, y - 10, 20, 20);
+            }
+            
+            drawCircleEnemy(x, y, color) {
+                this.ctx.strokeStyle = color;
+                this.ctx.fillStyle = color + '60';
+                this.ctx.lineWidth = 1;
+                this.ctx.beginPath();
+                this.ctx.arc(x, y, 10, 0, Math.PI * 2);
+                this.ctx.fill();
+                this.ctx.stroke();
+            }
+            
+            drawCircle(x, y, radius, color) {
+                this.ctx.fillStyle = color;
+                this.ctx.beginPath();
+                this.ctx.arc(x, y, radius, 0, Math.PI * 2);
+                this.ctx.fill();
+            }
+            
+            drawPowerUp(x, y, type) {
+                this.ctx.strokeStyle = '#ffff00';
+                this.ctx.lineWidth = 2;
+                this.ctx.strokeRect(x - 10, y - 10, 20, 20);
+                
+                // Draw type-specific icon
+                this.ctx.strokeStyle = '#ffff00';
+                this.ctx.lineWidth = 1;
+                switch(type) {
+                    case 'beam-splitter':
+                        this.ctx.beginPath();
+                        this.ctx.moveTo(x - 6, y);
+                        this.ctx.lineTo(x + 2, y);
+                        this.ctx.lineTo(x + 6, y - 4);
+                        this.ctx.moveTo(x + 2, y);
+                        this.ctx.lineTo(x + 6, y + 4);
+                        this.ctx.stroke();
+                        break;
+                    case 'orbital-cannons':
+                        this.ctx.beginPath();
+                        this.ctx.arc(x, y, 6, 0, Math.PI * 2);
+                        this.ctx.stroke();
+                        this.ctx.fillStyle = '#ff00ff';
+                        this.ctx.fillRect(x - 1, y - 6, 2, 2);
+                        this.ctx.fillRect(x + 4, y - 1, 2, 2);
+                        this.ctx.fillRect(x - 1, y + 4, 2, 2);
+                        break;
+                    case 'vector-dash':
+                        this.ctx.beginPath();
+                        this.ctx.moveTo(x - 6, y);
+                        this.ctx.lineTo(x + 6, y);
+                        this.ctx.moveTo(x + 2, y - 4);
+                        this.ctx.lineTo(x + 6, y);
+                        this.ctx.lineTo(x + 2, y + 4);
+                        this.ctx.stroke();
+                        break;
+                }
+            }
+        }
+        
+        // Game Objects
+        class Ship {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type;
+                this.powerUps = [];
+                this.powerUpNames = [];
+                this.hasBeamSplitter = false;
+                this.hasOrbitalCannons = false;
+                this.hasVectorDash = false;
+                
+                this.orbitalCannons = null;
+            }
+            
+            addPowerUp(type) {
+                if (this.powerUps.includes(type)) return;
+                
+                this.powerUps.push(type);
+                
+                switch(type) {
+                    case 'beam-splitter':
+                        this.hasBeamSplitter = true;
+                        this.powerUpNames.push('Beam Splitter');
+                        break;
+                    case 'orbital-cannons':
+                        this.hasOrbitalCannons = true;
+                        this.powerUpNames.push('Orbital Cannons');
+                        this.orbitalCannons = new OrbitalCannons(this);
+                        break;
+                    case 'vector-dash':
+                        this.hasVectorDash = true;
+                        this.powerUpNames.push('Vector Dash');
+                        break;
+                }
+            }
+            
+            shoot() {
+                const shots = [];
+                
+                // Basic shot
+                if (this.hasBeamSplitter) {
+                    shots.push(new Shot(this.x, this.y - 15, -Math.PI/2, '#ffff00'));
+                    shots.push(new Shot(this.x, this.y - 15, -Math.PI/2 - 0.3, '#ffff00'));
+                    shots.push(new Shot(this.x, this.y - 15, -Math.PI/2 + 0.3, '#ffff00'));
+                } else {
+                    shots.push(new Shot(this.x, this.y - 15, -Math.PI/2, '#ffff00'));
+                }
+                
+                // Orbital cannons
+                if (this.hasOrbitalCannons && this.orbitalCannons) {
+                    this.orbitalCannons.update();
+                    shots.push(...this.orbitalCannons.fire());
+                }
+                
+                return shots;
+            }
+        }
+        
+        class Enemy {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type;
+                this.speed = 2;
+                this.color = this.getColor();
+            }
+            
+            getColor() {
+                switch(this.type) {
+                    case 'triangle': return '#ff4444';
+                    case 'square': return '#4444ff';
+                    case 'circle': return '#44ff44';
+                    default: return '#ffffff';
+                }
+            }
+            
+            update() {
+                this.y += this.speed;
+            }
+        }
+        
+        class Shot {
+            constructor(x, y, direction, color = '#ffff00') {
+                this.x = x;
+                this.y = y;
+                this.direction = direction;
+                this.speed = 8;
+                this.color = color;
+            }
+            
+            update() {
+                this.x += Math.cos(this.direction) * this.speed;
+                this.y += Math.sin(this.direction) * this.speed;
+            }
+        }
+        
+        class PowerUp {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type;
+                this.speed = 1;
+            }
+            
+            update() {
+                this.y += this.speed;
+            }
+        }
+        
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 4;
+                this.vy = (Math.random() - 0.5) * 4;
+                this.color = color;
+                this.life = 30;
+                this.maxLife = 30;
+            }
+            
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life--;
+            }
+        }
+        
+        class OrbitalCannons {
+            constructor(parent) {
+                this.parent = parent;
+                this.cannons = [
+                    { angle: 0, distance: 30 },
+                    { angle: 2.09, distance: 30 }, // 120 degrees
+                    { angle: 4.18, distance: 30 }  // 240 degrees
+                ];
+                this.rotationSpeed = 0.05;
+            }
+            
+            update() {
+                this.cannons.forEach(cannon => {
+                    cannon.angle += this.rotationSpeed;
+                    cannon.x = this.parent.x + Math.cos(cannon.angle) * cannon.distance;
+                    cannon.y = this.parent.y + Math.sin(cannon.angle) * cannon.distance;
+                });
+            }
+            
+            fire() {
+                return this.cannons.map(cannon => 
+                    new Shot(cannon.x, cannon.y, -Math.PI/2, '#ff00ff')
+                );
+            }
+        }
+        
+        // Start the game
+        const game = new Game();
+    </script>
+</body>
+</html>
